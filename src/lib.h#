@@ -15,11 +15,11 @@ mod hlib_search
 mod hlib_cli
 mod hlib_tests
 
-pub let VERSION: string = "1.0.0"
-pub let SPEC_VERSION: int = 1
+pub let HLIB_VERSION: string = "1.0.0"
+pub let HLIB_SPEC_VERSION: int = 1
 
-pub fn version() -> string is return VERSION end
-pub fn spec_version() -> int is return SPEC_VERSION end
+pub fn version() -> string is return HLIB_VERSION end
+pub fn spec_version() -> int is return HLIB_SPEC_VERSION end
 
 ;; ── reading ───────────────────────────────────────────────────────────────────
 
@@ -150,4 +150,85 @@ end
 
 pub fn search_dirs(language: string, start_dir: string, name: string) -> [string] is
     return hlib_search::search_dirs(language, start_dir, name)
+end
+
+;; ── toolchain facade ──────────────────────────────────────────────────────────
+;; What the H# compiler and `h# lib …` need, at the top level of the library, so that
+;; `use "bit -> hlib" from "hlib"` is all a tool has to import. Its types are named through their modules —
+;; `hlib_archive::Archive`, `hlib_build::Builder`, `hlib_manifest::Manifest` / `Export` / `Artifact`, `hlib_bytes::Buf`,
+;; `hlib_crypto::KeyPair`, `hlib_error::HlibError` — (a `type X = …` alias of a library type is not resolved by the
+;; compiler when used from another crate, so none is offered).
+
+
+;; a prebuilt static archive with the system libraries it needs (see `hlib_build::add_static_lib`)
+pub fn add_static_lib(b: hlib_build::Builder, target: string, data: hlib_bytes::Buf, link_libs: [string]) -> option::Result<bool, hlib_error::HlibError> is
+    return hlib_build::add_static_lib(b, target, data, link_libs)
+end
+
+;; one-line text of an error, for messages: "code: message"
+pub fn error_text(e: hlib_error::HlibError) -> string is
+    return e.code + ": " + e.message
+end
+
+pub fn error_message(e: hlib_error::HlibError) -> string is
+    return e.message
+end
+
+pub fn quote_json(s: string) -> string is
+    return hlib_json::quote(s)
+end
+
+pub fn buf_new(n: int) -> hlib_bytes::Buf is return hlib_bytes::buf_new(n) end
+pub fn buf_from_str(s: string) -> hlib_bytes::Buf is return hlib_bytes::buf_from_str(s) end
+pub fn buf_to_str(b: hlib_bytes::Buf) -> string is return hlib_bytes::buf_to_str(b) end
+pub fn make_dirs(path: string) is hlib_bytes::make_dirs(path) end
+
+;; whole-file read/write with the library's default size limit
+pub fn read_file(path: string) -> option::Result<hlib_bytes::Buf, hlib_error::HlibError> is
+    return hlib_bytes::read_file(path, hlib_limits::default_limits().max_archive_bytes)
+end
+
+pub fn write_file(path: string, b: hlib_bytes::Buf) -> option::Result<bool, hlib_error::HlibError> is
+    return hlib_bytes::write_file(path, b)
+end
+
+pub fn exports_json(exports: [hlib_manifest::Export]) -> string is
+    return hlib_manifest::exports_json(exports)
+end
+
+pub fn entry_index(a: hlib_archive::Archive, path: string) -> int is
+    return hlib_archive::entry_index(a, path)
+end
+
+;; parse manifest.json text
+pub fn parse_manifest_text(raw: string) -> option::Result<hlib_manifest::Manifest, hlib_error::HlibError> is
+    return hlib_manifest::parse(hlib_bytes::buf_from_str(raw), hlib_limits::default_limits())
+end
+
+pub fn empty_manifest() -> hlib_manifest::Manifest is
+    return hlib_manifest::empty()
+end
+
+;; append to a string array (kept for older callers)
+pub fn push_str(xs: [string], x: string) -> [string] is
+    let mut out: [string] = xs
+    out.push(x)
+    return out
+end
+
+;; placeholders for tools that need a value of the type before a fallible call fills it in
+pub fn empty_archive() -> hlib_archive::Archive is
+    return hlib_archive::Archive { path: "", manifest: hlib_manifest::empty(), entries: [], order: [] }
+end
+
+pub fn empty_builder() -> hlib_build::Builder is
+    return hlib_build::Builder {
+        name: "", version: "", language: "hsharp", language_version: "", edition: "", description: "", authors: [],
+        dependencies: [], exports: [], artifacts: [], entries: [], created_at: "", level: hlib_zstd::default_level()
+    }
+end
+
+;; parse a JSON array of exports (the `headers/<name>.iface.json` shape)
+pub fn parse_exports_text(raw: string) -> option::Result<[hlib_manifest::Export], hlib_error::HlibError> is
+    return hlib_manifest::parse_exports(hlib_bytes::buf_from_str(raw), hlib_limits::default_limits())
 end
