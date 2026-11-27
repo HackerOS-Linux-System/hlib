@@ -22,3 +22,25 @@ bad_key, duplicate_path, unsafe_path, limit, manifest, tar, zstd, invalid_input,
 | `version()`, `spec_version()` | `1.0.0`, `1` |
 
 Languages: `hsharp`, `hackerlang`, `hackerscript`. Set `SOURCE_DATE_EPOCH` for reproducible `created`.
+
+## Toolchain facade (1.0)
+
+What the H# compiler and `h# lib` use, at the top level of the library (`use "bit -> hlib" from "hlib"`):
+
+| Function | Purpose |
+|----------|---------|
+| `add_static_lib(b, target, data, link_libs)` | add a prebuilt static archive (`native/<target>/lib<name>.a`, kind `static_lib`) with the system libraries it needs when linked |
+| `parse_exports_text(raw)` | parse a JSON array of exports (`headers/<name>.iface.json`) |
+| `parse_manifest_text(raw)` | parse `manifest.json` text |
+| `exports_json(exports)` | serialise exports |
+| `error_text(e)` / `error_message(e)` | `"code: message"` / `message` of a `HlibError` |
+| `quote_json(s)` | JSON string literal |
+| `buf_new`, `buf_from_str`, `buf_to_str`, `read_file`, `write_file`, `make_dirs`, `entry_index` | byte buffer and file helpers |
+| `empty_manifest()`, `empty_archive()`, `empty_builder()` | placeholder values |
+
+Manifest additions: `Artifact.link_libs: [string]` (JSON `"link_libs"`), `Export.api` / `Export.owner` (JSON `"api"`, `"owner"`, omitted when empty),
+artifact kind `static_lib`, ABI type `cstr` (NUL-terminated C string, `string` in H#).
+
+Note: library types are named through their modules (`hlib_archive::Archive`, `hlib_manifest::Export`, …); a `type X = …` alias of a
+library type is not resolved when used from another crate, so none is exported.
+
