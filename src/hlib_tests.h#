@@ -293,13 +293,13 @@ fn sample_manifest() -> hlib_manifest::Manifest is
     m.version = "1.2.0"
     m.language = "hsharp"
     m.edition = "2026"
-    m.language_version = "0.9.0"
+    m.language_version = "1.0.0"
     m.description = "quote \" and \\ and ł"
     m.authors = ["A", "B"]
     m.created_at = "2026-11-01T12:00:00Z"
     m.dependencies = [hlib_manifest::Dependency { name: "dep", version_req: "^1.0" }]
-    m.artifacts = [hlib_manifest::Artifact { path: "native/x/demo.so", kind: "shared_object", target: "x", sha256: "ab", size: 7 }]
-    m.exports = [hlib_manifest::Export { name: "add", kind: "function", signature: "fn add(a: i64) -> i64", params: ["i64", "opaque:Thing"], returns: "i64", generic: false, is_macro: false }]
+    m.artifacts = [hlib_manifest::Artifact { path: "native/x/demo.so", kind: "shared_object", target: "x", sha256: "ab", size: 7, link_libs: [] }]
+    m.exports = [hlib_manifest::Export { name: "add", kind: "function", signature: "fn add(a: i64) -> i64", params: ["i64", "opaque:Thing"], returns: "i64", generic: false, is_macro: false, api: "", owner: "" }]
     return m
 end
 
@@ -545,4 +545,45 @@ fn builder_validation_and_extract() is
     ck(fs::read(dir + "/ast/demo.hcs") == "fun x() [ ]\n", "extracted content")
     ck(fs::exists(dir + "/native/x86_64-unknown-linux-gnu/demo.so") && fs::exists(dir + "/manifest.json"), "extracted tree")
     fs::rmdir_all(dir)
+end
+
+;; ── 1.0 additions: static_lib artifacts, link_libs, facade api/owner ─────────────────────────────────────────────
+#[test]
+fn manifest_static_lib_and_facade_fields() is
+    let m: hlib_manifest::Manifest = hlib_manifest::empty()
+    m.name = "ffi"
+    m.version = "1.0.0"
+    m.artifacts = [hlib_manifest::Artifact { path: "native/x86_64-unknown-linux-gnu/libffi.a", kind: "static_lib", target: "x86_64-unknown-linux-gnu", sha256: "cd", size: 3, link_libs: ["stdc++", "m", "pthread"] }]
+    m.exports = [hlib_manifest::Export { name: "Counter_next", kind: "function", signature: "fn next(c: Counter) -> i64", params: ["opaque:Counter", "cstr"], returns: "cstr", generic: false, is_macro: false, api: "ffi_Counter_next", owner: "Counter" }]
+    let text: string = hlib_manifest::to_json(m)
+    ck(hlib_bytes::find_from(text, "\"link_libs\": [\"stdc++\", \"m\", \"pthread\"]", 0) > 0, "link_libs written")
+    ck(hlib_bytes::find_from(text, "\"api\": \"ffi_Counter_next\"", 0) > 0, "api written")
+    match hlib_manifest::parse(bs(text), hlib_limits::default_limits()) is
+        option::Result::Ok(b) => is
+            ck(b.artifacts[0].kind == "static_lib" && b.artifacts[0].link_libs.len() == 3 && b.artifacts[0].link_libs[2] == "pthread", "link_libs read back")
+            ck(b.exports[0].api == "ffi_Counter_next" && b.exports[0].owner == "Counter", "api/owner read back")
+            ck(hlib_manifest::to_json(b) == text, "stable re-serialisation")
+        end
+        option::Result::Err(e) => is test::fail(e.message) end
+    end
+end
+
+#[test]
+fn builder_static_lib() is
+    match hlib_build::builder_new("sl", "1.0.0", "hsharp") is
+        option::Result::Err(e) => is test::fail(e.message) end
+        option::Result::Ok(b) => is
+            match hlib_build::add_static_lib(b, "x86_64-unknown-linux-gnu", bs("!<arch>\n"), ["m", "dl"]) is
+                option::Result::Err(e) => is test::fail(e.message) end
+                option::Result::Ok(_) => is end
+            end
+            ck(b.artifacts.len() == 1 && b.artifacts[0].kind == "static_lib", "artifact recorded")
+            ck(b.artifacts[0].path == "native/x86_64-unknown-linux-gnu/libsl.a", "path convention")
+            ck(b.artifacts[0].link_libs.len() == 2, "link libs recorded")
+            match hlib_build::add_static_lib(b, "bad target!", bs("x"), []) is
+                option::Result::Ok(_) => is test::fail("invalid target must be rejected") end
+                option::Result::Err(_) => is end
+            end
+        end
+    end
 end
