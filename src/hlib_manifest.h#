@@ -11,13 +11,14 @@ pub fn supported_editions() -> [string] is return ["2026"] end
 
 pub struct Artifact is
     pub path: string
-    pub kind: string          ;; shared_object | bytecode | ast | header | extra
+    pub kind: string          ;; shared_object | static_lib | bytecode | ast | header | extra
     pub target: string        ;; "" = none
     pub sha256: string
     pub size: int
+    pub link_libs: [string]   ;; system libraries a `static_lib` needs at link time (pthread, dl, m ...); [] otherwise
 end
 
-;; AbiType as text: "i8".."u64", "f32", "f64", "bool", "void", "ptr" or "opaque:<StructName>"
+;; AbiType as text: "i8".."u64", "f32", "f64", "bool", "void", "ptr", "cstr" (NUL-terminated C string, `string` in H#) or "opaque:<StructName>"
 pub struct Export is
     pub name: string
     pub kind: string          ;; function | struct | enum | trait | const | type_alias
@@ -26,6 +27,8 @@ pub struct Export is
     pub returns: string       ;; "" = none
     pub generic: bool
     pub is_macro: bool
+    pub api:   string         ;; C symbol of a facade function ("" = same as `name`)
+    pub owner: string         ;; facade: the H# type this function belongs to ("" = free function)
 end
 
 pub struct Dependency is
@@ -73,7 +76,7 @@ pub fn language_from_str(s: string) -> option::Result<string, hlib_error::HlibEr
 end
 
 pub fn valid_kind(k: string) -> bool is
-    return k == "shared_object" || k == "bytecode" || k == "ast" || k == "header" || k == "extra"
+    return k == "shared_object" || k == "static_lib" || k == "bytecode" || k == "ast" || k == "header" || k == "extra"
 end
 
 fn valid_symbol_kind(k: string) -> bool is
@@ -82,7 +85,7 @@ end
 
 fn valid_abi(t: string) -> bool is
     if t == "i8" || t == "i16" || t == "i32" || t == "i64" || t == "u8" || t == "u16" || t == "u32" || t == "u64" is return true end
-    if t == "f32" || t == "f64" || t == "bool" || t == "void" || t == "ptr" is return true end
+    if t == "f32" || t == "f64" || t == "bool" || t == "void" || t == "ptr" || t == "cstr" is return true end
     return hlib_bytes::starts_with(t, "opaque:") && t.len() > 7
 end
 
@@ -143,6 +146,8 @@ pub fn export_json(e: Export, lv: int) -> string is
     if e.returns.len() > 0 is f.push(hlib_json::pad(lv + 1) + "\"returns\": " + abi_json(e.returns, lv + 1)) end
     f.push(hlib_json::pad(lv + 1) + "\"generic\": " + (if e.generic is "true" else "false" end))
     f.push(hlib_json::pad(lv + 1) + "\"is_macro\": " + (if e.is_macro is "true" else "false" end))
+    if e.api.len() > 0 is f.push(hlib_json::pad(lv + 1) + "\"api\": " + hlib_json::quote(e.api)) end
+    if e.owner.len() > 0 is f.push(hlib_json::pad(lv + 1) + "\"owner\": " + hlib_json::quote(e.owner)) end
     return hlib_json::lbrace() + "\n" + hlib_bytes::join(f, ",\n") + "\n" + hlib_json::pad(lv) + hlib_json::rbrace()
 end
 
@@ -160,6 +165,11 @@ fn artifact_json(a: Artifact, lv: int) -> string is
     if a.target.len() > 0 is f.push(hlib_json::pad(lv + 1) + "\"target\": " + hlib_json::quote(a.target)) end
     f.push(hlib_json::pad(lv + 1) + "\"sha256\": " + hlib_json::quote(a.sha256))
     f.push(hlib_json::pad(lv + 1) + "\"size\": " + to_string(a.size))
+    if a.link_libs.len() > 0 is
+        let mut q: [string] = []
+        for l in a.link_libs is q.push(hlib_json::quote(l)) end
+        f.push(hlib_json::pad(lv + 1) + "\"link_libs\": [" + hlib_bytes::join(q, ", ") + "]")
+    end
     return hlib_json::lbrace() + "\n" + hlib_bytes::join(f, ",\n") + "\n" + hlib_json::pad(lv) + hlib_json::rbrace()
 end
 
@@ -287,7 +297,8 @@ fn exports_from(d: hlib_json::JDoc, en: int) -> option::Result<[Export], hlib_er
             if rn >= 0 && hlib_json::kind(d, rn) != 0 is ret = abi_of(d, rn)? end
             exps.push(Export {
                 name: req_str(d, ec, "name")?, kind: sk, signature: req_str(d, ec, "signature")?,
-                params: ps, returns: ret, generic: opt_bool(d, ec, "generic")?, is_macro: opt_bool(d, ec, "is_macro")?
+                params: ps, returns: ret, generic: opt_bool(d, ec, "generic")?, is_macro: opt_bool(d, ec, "is_macro")?,
+                api: opt_str(d, ec, "api", "")?, owner: opt_str(d, ec, "owner", "")?
             })
             ec = d.nodes[ec].next
         end
@@ -373,14 +384,25 @@ pub fn parse(raw: hlib_bytes::Buf, lim: hlib_limits::Limits) -> option::Result<M
         if hlib_json::kind(d, c) != 5 is return option::Result::Err(bad("an artifact must be an object")) end
         let kind: string = req_str(d, c, "kind")?
         if !valid_kind(kind) is
-            return option::Result::Err(bad("unknown variant `" + kind + "`, expected one of `shared_object`, `bytecode`, `ast`, `header`, `extra`"))
+            return option::Result::Err(bad("unknown variant `" + kind + "`, expected one of `shared_object`, `static_lib`, `bytecode`, `ast`, `header`, `extra`"))
         end
         let sz_n: int = hlib_json::get(d, c, "size")
         let sz: int = hlib_json::uint_of(d, sz_n)
         if sz < 0 is return option::Result::Err(bad("artifact `size` must be a non-negative integer")) end
+        let mut ll: [string] = []
+        let ln: int = hlib_json::get(d, c, "link_libs")
+        if ln >= 0 && hlib_json::kind(d, ln) != 0 is
+            if hlib_json::kind(d, ln) != 4 is return option::Result::Err(bad("`link_libs` must be an array")) end
+            let mut lc: int = d.nodes[ln].first
+            while lc >= 0 is
+                if hlib_json::kind(d, lc) != 3 is return option::Result::Err(bad("`link_libs` entries must be strings")) end
+                ll.push(hlib_json::str_of(d, lc))
+                lc = d.nodes[lc].next
+            end
+        end
         arts.push(Artifact {
             path: req_str(d, c, "path")?, kind: kind, target: opt_str(d, c, "target", "")?,
-            sha256: req_str(d, c, "sha256")?, size: sz
+            sha256: req_str(d, c, "sha256")?, size: sz, link_libs: ll
         })
         c = d.nodes[c].next
     end
