@@ -79,7 +79,7 @@ pub fn add_entry(b: Builder, rel_path: string, kind: string, target: string, dat
     for e in b.entries is
         if e.path == rel_path is return option::Result::Err(hlib_error::duplicate_path(rel_path)) end
     end
-    b.artifacts.push(hlib_manifest::Artifact { path: rel_path, kind: kind, target: target, sha256: hlib_crypto::sha256_hex(data), size: data.n })
+    b.artifacts.push(hlib_manifest::Artifact { path: rel_path, kind: kind, target: target, sha256: hlib_crypto::sha256_hex(data), size: data.n, link_libs: [] })
     b.entries.push(hlib_tar::Entry { path: rel_path, data: data })
     return option::Result::Ok(true)
 end
@@ -101,6 +101,17 @@ pub fn add_shared_object(b: Builder, target: string, data: hlib_bytes::Buf) -> o
         return option::Result::Err(hlib_error::invalid("invalid target triple `" + target + "`"))
     end
     return add_entry(b, "native/" + target + "/" + b.name + ".so", "shared_object", target, data)
+end
+
+;; A prebuilt static archive (`native/<target>/lib<name>.a`): the C-ABI facade of a cross-language library.
+;; `link_libs` are the system libraries it needs when linked (`stdc++`, `m`, `pthread`, `dl` ...).
+pub fn add_static_lib(b: Builder, target: string, data: hlib_bytes::Buf, link_libs: [string]) -> option::Result<bool, hlib_error::HlibError> is
+    if !valid_target(target) is
+        return option::Result::Err(hlib_error::invalid("invalid target triple `" + target + "`"))
+    end
+    add_entry(b, "native/" + target + "/lib" + b.name + ".a", "static_lib", target, data)?
+    b.artifacts[b.artifacts.len() - 1].link_libs = link_libs
+    return option::Result::Ok(true)
 end
 
 pub fn add_bytecode(b: Builder, data: hlib_bytes::Buf) -> option::Result<bool, hlib_error::HlibError> is
