@@ -1,8 +1,8 @@
 [package]
 -> name        => hlib
--> version     => 0.0.1
+-> version     => 1.0.0
 -> description => The .hlib archive format for H#, Hacker Lang and HackerScript — read, verify, build, sign, extract. One implementation in H#.
--> authors     => ["HackerOS Team"]
+-> authors     => ["HackerOS Team <hackeros068@gmail.com>"]
 -> license     => GPL-3.0
 -> keywords    => ["hlib", "hlib-api", "archive", "ed25519", "zstd", "tar"]
 -> readme      => README.md
